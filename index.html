@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Space Duel</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#080819;color:#eee;font-family:system-ui,Tahoma,sans-serif;touch-action:manipulation}
+.screen{display:none;padding:14px;max-width:560px;margin:auto}
+.screen.on{display:block}
+h1{text-align:center;margin:10px 0}
+input{width:100%;padding:12px;margin:6px 0;font-size:16px;border-radius:8px;border:1px solid #446;background:#16163a;color:#fff}
+button{padding:12px 16px;font-size:16px;border:0;border-radius:8px;background:#2f6fed;color:#fff;margin:4px 0}
+button.sec{background:#33385c}button.bad{background:#b33}button.ok{background:#2a8}
+.full{width:100%}.err{color:#ff7777;min-height:24px}
+#chat{height:42vh;overflow:auto;background:#12122e;border-radius:8px;padding:8px;font-size:15px}
+#chat div{margin:3px 0}.sys{color:#8ac}
+.row{display:flex;gap:8px}.row input{flex:1}
+#players .p{display:flex;justify-content:space-between;align-items:center;background:#1a2a30;border-radius:8px;padding:6px 10px;margin:4px 0}
+#banner{display:none;background:#722;padding:10px;border-radius:8px;margin:8px 0;text-align:center}
+#duel{padding:0;max-width:none;text-align:center}
+canvas{background:#05051a;touch-action:none;max-width:100%}
+#pad{display:flex;justify-content:space-between;gap:8px;padding:8px;max-width:420px;margin:auto}
+#pad button{flex:1;height:72px;font-size:26px;user-select:none;-webkit-user-select:none;touch-action:none}
+</style></head><body>
+
+<div id="auth" class="screen on">
+<h1>Space Duel</h1>
+<input id="u" placeholder="نام کاربری (انگلیسی)" autocapitalize="none" dir="ltr">
+<input id="pw" type="password" placeholder="رمز عبور (حداقل ۶ کاراکتر)" dir="ltr">
+<input id="ph" placeholder="شماره موبایل (09xxxxxxxxx)" inputmode="tel" dir="ltr" style="display:none">
+<button class="full" id="go">ورود</button>
+<button class="full sec" id="sw">حساب ندارم؛ ثبت‌نام</button>
+<div class="err" id="aerr"></div>
+</div>
+
+<div id="code" class="screen">
+<h1>تایید شماره</h1>
+<p id="cinfo" style="text-align:center"></p>
+<input id="cd" inputmode="numeric" placeholder="کد پیامک‌شده" dir="ltr" maxlength="8">
+<button class="full ok" id="cv">تایید</button>
+<button class="full sec" id="cr">ارسال دوباره کد</button>
+<button class="full sec" id="cb">بازگشت</button>
+<div class="err" id="cerr"></div>
+</div>
+
+<div id="lobby" class="screen">
+<h1>لابی</h1>
+<div id="banner"><span id="bt"></span><br>
+<button class="ok" id="ba">قبول</button> <button class="bad" id="bd">رد</button></div>
+<div id="chat"></div>
+<div class="row"><input id="ci" placeholder="پیام..." maxlength="200"><button id="cs">ارسال</button></div>
+<h3>بازیکنان (برای دوئل روی دکمه بزنید)</h3>
+<div id="players"></div><div class="err" id="linfo" style="color:#7cf"></div>
+</div>
+
+<div id="duel" class="screen">
+<div id="hud" style="padding:6px"></div>
+<canvas id="cv2" width="400" height="600"></canvas>
+<div id="pad"><button id="bl">◀</button><button id="bf" class="bad">🔥</button><button id="br">▶</button></div>
+<button class="sec" id="ff">تسلیم</button>
+</div>
+
+<div id="res" class="screen"><h1 id="rt"></h1><button class="full" id="rb">بازگشت به لابی</button></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const show=n=>{document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===n));cur=n};
+let cur='auth',reg=false,ws,me='',you=0,opp='',st=null,incoming=[],MAXHP=5;
+function connect(cb){
+  if(ws&&ws.readyState===1){cb();return}
+  ws=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws');
+  ws.onopen=cb;
+  ws.onmessage=e=>onmsg(JSON.parse(e.data));
+  ws.onclose=()=>{$('aerr').textContent='اتصال قطع شد';show('auth')};
+}
+const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
+$('sw').onclick=()=>{reg=!reg;$('ph').style.display=reg?'block':'none';$('go').textContent=reg?'ثبت‌نام':'ورود';
+  $('sw').textContent=reg?'حساب دارم؛ ورود':'حساب ندارم؛ ثبت‌نام';$('aerr').textContent=''};
+$('go').onclick=()=>{
+  me=$('u').value.trim();const pw=$('pw').value;
+  if(!me||!pw||(reg&&!$('ph').value.trim())){$('aerr').textContent='همه‌ی فیلدها را پر کنید';return}
+  $('aerr').textContent='...';
+  connect(()=>send(reg?{t:'register',name:me,password:pw,phone:$('ph').value}:{t:'login',name:me,password:pw}));
+};
+$('cv').onclick=()=>{send({t:'verify',code:$('cd').value.trim()});$('cerr').textContent='...'};
+$('cr').onclick=()=>{send({t:'resend'});$('cerr').textContent='ارسال شد...'};
+$('cb').onclick=()=>{show('auth');$('aerr').textContent=''};
+function addChat(w,m){const d=document.createElement('div');if(w==='سیستم')d.className='sys';
+  d.textContent=w+': '+m;$('chat').appendChild(d);$('chat').scrollTop=1e9}
+const sendChat=()=>{const v=$('ci').value.trim();if(v)send({t:'chat',msg:v});$('ci').value=''};
+$('cs').onclick=sendChat;$('ci').onkeydown=e=>{if(e.key==='Enter')sendChat()};
+function banner(){if(incoming.length){$('banner').style.display='block';$('bt').textContent=incoming[0]+' شما را به دوئل دعوت کرد'}else $('banner').style.display='none'}
+$('ba').onclick=()=>{send({t:'accept',from:incoming.shift()});banner()};
+$('bd').onclick=()=>{send({t:'decline',from:incoming.shift()});banner()};
+$('rb').onclick=()=>show('lobby');
+$('ff').onclick=()=>send({t:'leave'});
+function onmsg(m){
+  const t=m.t;
+  if(t==='error'){(cur==='code'?$('cerr'):$('aerr')).textContent=m.msg}
+  else if(t==='need_code'){show('code');$('cinfo').textContent='کد به '+m.phone+' پیامک شد';$('cerr').textContent='';$('cd').value=''}
+  else if(t==='welcome'){me=m.name;$('aerr').textContent='';show('lobby');addChat('سیستم','به لابی خوش آمدید')}
+  else if(t==='chat')addChat(m.from,m.msg);
+  else if(t==='info')$('linfo').textContent=m.msg;
+  else if(t==='challenge'){incoming.push(m.from);banner()}
+  else if(t==='lobby'){const box=$('players');box.innerHTML='';m.players.forEach(p=>{
+    const d=document.createElement('div');d.className='p';const s=document.createElement('span');
+    s.textContent=p.name+(p.name===me?' (شما)':'')+(p.status==='duel'?' ⚔️':'');d.appendChild(s);
+    if(p.name!==me&&p.status!=='duel'){const b=document.createElement('button');b.textContent='دوئل';
+      b.onclick=()=>send({t:'challenge',to:p.name});d.appendChild(b)}
+    box.appendChild(d)})}
+  else if(t==='duel_start'){you=m.you;opp=m.opp;incoming=[];banner();st={x:[400,400],hp:[MAXHP,MAXHP],b:[]};inp=[0,0,0];show('duel')}
+  else if(t==='state'){st=m}
+  else if(t==='duel_end'){const w=m.winner===me;$('rt').textContent=(w?'🏆 بردید!':'باختید')+(m.reason==='opponent_left'?' (حریف خارج شد)':'');show('res')}
+}
+// ورودی
+let inp=[0,0,0],last='';
+function pushInput(){const k=inp.join();if(k===last||cur!=='duel')return;last=k;
+  let [l,r,f]=inp;if(you===1)[l,r]=[r,l];send({t:'input',l,r,f})}
+function bind(id,i){const b=$(id);const on=e=>{e.preventDefault();inp[i]=1;pushInput()},off=e=>{e.preventDefault();inp[i]=0;pushInput()};
+  b.addEventListener('touchstart',on,{passive:false});b.addEventListener('touchend',off,{passive:false});b.addEventListener('touchcancel',off);
+  b.addEventListener('mousedown',on);b.addEventListener('mouseup',off);b.addEventListener('mouseleave',off)}
+bind('bl',0);bind('br',1);bind('bf',2);
+const km={ArrowLeft:0,a:0,ArrowRight:1,d:1,' ':2};
+addEventListener('keydown',e=>{if(e.key in km&&cur==='duel'){inp[km[e.key]]=1;pushInput();e.preventDefault()}});
+addEventListener('keyup',e=>{if(e.key in km&&cur==='duel'){inp[km[e.key]]=0;pushInput()}});
+// نمایش
+const cv=$('cv2'),g=cv.getContext('2d'),CW=400,CH=600,SX=CW/800;
+function ship(x,y,up,col){g.fillStyle=col;g.beginPath();
+  g.moveTo(x,y+(up?-18:18));g.lineTo(x-20,y+(up?14:-14));g.lineTo(x+20,y+(up?14:-14));g.closePath();g.fill()}
+function draw(){
+  if(cur==='duel'&&st){
+    g.fillStyle='#05051a';g.fillRect(0,0,CW,CH);
+    const fl=you===1,fx=x=>(fl?800-x:x)*SX,fy=y=>fl?600-y:y;
+    for(const i of [0,1]){const y=i===0?530:70,mine=i===you;ship(fx(st.x[i]),fy(y),mine,mine?'#50c8ff':'#e65050')}
+    for(const [bx,by,o] of st.b){g.fillStyle=o===you?'#ffff78':'#ff5ac8';g.fillRect(fx(bx)-3,fy(by)-8,6,16)}
+    $('hud').textContent=me+' ❤ '+st.hp[you]+'/'+MAXHP+'   |   '+opp+' ❤ '+st.hp[1-you]+'/'+MAXHP;
+  }
+  requestAnimationFrame(draw)}
+draw();
+</script></body></html>
